@@ -3,11 +3,15 @@ data_manifest_files=12 shards=8 lattice_N=192
 bin1_n_kpi=18 bin1_n_over_4pi=1.4324 bin1_b_mean=1.2761
 max_rel_dE=1.852e-12 max_abs_Px=6.544e-17
 max_parseval_rel=2.659e-05 max_fT_rel=3.383e-07
-max_gh_t_err=0.0001 max_Q_rel_err=8.285e-16
+max_gh_t_err=0.0001 max_Q_rel_err=5.529e-16
+max_gh_sl_err=4.358e-15 max_2409_err=4.441e-16
 group=vw0.25_smallBox_Nb89 L/R*=4.463 R*/dw=43.03 k1_eff*R*=1.797 Q_GW_int=0.14895+/-0.00166 pk_kR_eff=2.457 sl12_cont=-0.364
 group=vw0.25_largeBox_Nb587 L/R*=8.373 R*/dw=22.93 k1_eff*R*=0.958 Q_GW_int=0.19374+/-0.00514 pk_kR_eff=2.352 sl12_cont=+2.084
 group=vw0.42_smallBox_Nb89 L/R*=4.463 R*/dw=43.03 k1_eff*R*=1.797 Q_GW_int=0.09353+/-0.00978 pk_kR_eff=4.414 sl12_cont=+1.184
 group=vw0.42_largeBox_Nb587 L/R*=8.373 R*/dw=22.93 k1_eff*R*=0.958 Q_GW_int=0.10557+/-0.00074 pk_kR_eff=4.208 sl12_cont=+2.164
+S6_S7_evolution t2R*=(s12:-0.036/+1.340,P1n_rat:1.908,P1r_rat:1.965) t4R*=(s12:+2.082/+2.246,P1n_rat:1.053,P1r_rat:1.110)
+eq53_b1_to_2_int S2=+0.919 S6=+2.215 k1eff_2409_S2=0.368 k1eff_2409_S6=0.219
+fixed_LR4.547_vw0.42_Q=N192:0.08375,N64:0.11800,N48:0.13418
 aux_nyquist_max_rel_dS=2.170e-12 aux_nyquist_max_rel_b1_31=0.000e+00 aux_dt_halving_max_rel_dS=2.417e-03
 tamper_tests_rejected=7/7
   REJECTED T1_energy_drift

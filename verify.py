@@ -227,6 +227,90 @@ def verify_dataset(shards, summary, cnt, b_eff):
     if b1info["n_kpi_1"] != cnt[1] or abs(b1info["b_mean_1"] - b_eff[1]) > 1e-12:
         raise ValueError("summary bin_1_lattice_bias mismatch")
 
+    # Cross-check gw_history time evolution for S6/S7 and S3/S2
+    def intK2_up_to(ts, t_max):
+        s = 0.0
+        for j in range(len(ts) - 1):
+            t0, t1 = ts[j][0], ts[j + 1][0]
+            K0, K1 = ts[j][2], ts[j + 1][2]
+            if t1 <= t_max:
+                s += 0.5 * (K0 * K0 + K1 * K1) * (t1 - t0)
+            elif t0 < t_max < t1:
+                f = (t_max - t0) / (t1 - t0)
+                Kt = K0 + f * (K1 - K0)
+                s += 0.5 * (K0 * K0 + Kt * Kt) * (t_max - t0)
+                break
+            else:
+                break
+        return s
+
+    max_gh_sl_err = 0.0
+    for key, ia, ib in [
+        ("vw0.42_largeBox_S6_S7", 6, 7),
+        ("vw0.25_largeBox_S3_S2", 3, 2),
+    ]:
+        da, db = shards[ia], shards[ib]
+        series = summary["gw_history_time_evolution"][key]["post_completion_series"]
+        if len(series) != len(da["gw_history"]) - 9:
+            raise ValueError(f"gw_history_time_evolution {key}: unexpected row count")
+        for row in series:
+            k = row["gh_index"]
+            ha, hb = da["gw_history"][k], db["gw_history"][k]
+            ika = intK2_up_to(da["timeseries"], ha["t"])
+            ikb = intK2_up_to(db["timeseries"], hb["t"])
+            p1a = (4.0 * math.pi * b_eff[1] ** 3 / cnt[1]) * ha["FULL"][1] / (da["Rstar"] * ika)
+            p2a = (4.0 * math.pi * b_eff[2] ** 3 / cnt[2]) * ha["FULL"][2] / (da["Rstar"] * ika)
+            p1b = (4.0 * math.pi * b_eff[1] ** 3 / cnt[1]) * hb["FULL"][1] / (db["Rstar"] * ikb)
+            p2b = (4.0 * math.pi * b_eff[2] ** 3 / cnt[2]) * hb["FULL"][2] / (db["Rstar"] * ikb)
+            s12a = math.log(p2a / p1a) / math.log(b_eff[2] / b_eff[1])
+            s12b = math.log(p2b / p1b) / math.log(b_eff[2] / b_eff[1])
+            err = max(
+                abs(s12a - row["slope_b1_b2_cont_a"]),
+                abs(s12b - row["slope_b1_b2_cont_b"]),
+                abs(p1a / p1b - row["P1_norm_ratio_a_over_b"]),
+                abs(ha["FULL"][1] / hb["FULL"][1] - row["P1_raw_ratio_a_over_b"]),
+            )
+            if err > 1e-9:
+                raise ValueError(f"gw_history_time_evolution {key} idx {k}: mismatch {err:.3e}")
+            if err > max_gh_sl_err:
+                max_gh_sl_err = err
+
+    # Cross-check arXiv:2409.03651 R*_2409 conversion, Otilde_tot, and Eq. (53) b1->2 chord slopes
+    cs = 1.0 / math.sqrt(3.0)
+    def S_2409(x, k1, k2):
+        return (x / k1) ** 3.0 * (1.0 + (x / k1) ** 3.6) ** (-2.0 / 3.6) * (1.0 + (x / k2) ** 2.4) ** (-4.0 / 2.4)
+
+    max_2409_err = 0.0
+    eq53 = summary["arXiv_2409_03651_comparison"]["large_box_eq53_comparison"]
+    for i, d in enumerate(shards):
+        ss = summary["shards"][i]
+        R2409 = (8.0 * math.pi) ** (1.0 / 3.0) * max(d["vw"], cs) / d["beta"]
+        ts = d["timeseries"]
+        ik2 = intK2_up_to(ts, ts[-1][0])
+        Otilde = 0.25 * sum(d["gw"]["FULL"]) / (R2409 * ik2)
+        err = max(abs(R2409 - ss["Rstar_2409"]) / R2409, abs(Otilde - ss["Otilde_tot_R2409"]) / Otilde)
+        if err > 1e-9:
+            raise ValueError(f"shard {i}: Rstar_2409/Otilde mismatch {err:.3e}")
+        max_2409_err = max(max_2409_err, err)
+        if i in (2, 3, 6, 7):
+            x1 = b_eff[1] * R2409 / d["N"]
+            x2 = b_eff[2] * R2409 / d["N"]
+            c_int = math.log(S_2409(x2, 0.39, 0.93) / S_2409(x1, 0.39, 0.93)) / math.log(x2 / x1)
+            cerr = abs(c_int - eq53[f"S{i}"]["chord_slopes"]["b1_to_b2"]["eq53_int_k1_0.39_k2_0.93"])
+            if cerr > 1e-9:
+                raise ValueError(f"shard {i}: Eq. (53) chord slope mismatch {cerr:.3e}")
+            max_2409_err = max(max_2409_err, cerr)
+
+    # Cross-check combined volume+resolution summary ratios
+    cv = summary["combined_volume_and_resolution_summary"]
+    g = summary["paired_groups"]
+    if abs(cv["vw0.42_Q_ratio_large_over_small_combined"] - g["vw0.42_largeBox_Nb587"]["Q_GW_int"]["mean"] / g["vw0.42_smallBox_Nb89"]["Q_GW_int"]["mean"]) > 1e-12:
+        raise ValueError("combined vol+res vw=0.42 ratio mismatch")
+    if abs(cv["vw0.25_Q_ratio_large_over_small_combined"] - g["vw0.25_largeBox_Nb587"]["Q_GW_int"]["mean"] / g["vw0.25_smallBox_Nb89"]["Q_GW_int"]["mean"]) > 1e-12:
+        raise ValueError("combined vol+res vw=0.25 ratio mismatch")
+    if abs(cv["vw0.42_Q_half_range_drop_factor_combined"] - g["vw0.42_smallBox_Nb89"]["Q_GW_int"]["half_range"] / g["vw0.42_largeBox_Nb587"]["Q_GW_int"]["half_range"]) > 1e-12:
+        raise ValueError("combined vol+res vw=0.42 half-range ratio mismatch")
+
     return {
         "max_rel_dE": max_dE,
         "max_abs_Px": max_Px,
@@ -234,6 +318,8 @@ def verify_dataset(shards, summary, cnt, b_eff):
         "max_fT_rel": max_fT_rel,
         "max_gh_t_err": max_gh_t_err,
         "max_Q_rel_err": max_Q_rel_err,
+        "max_gh_sl_err": max_gh_sl_err,
+        "max_2409_err": max_2409_err,
     }
 
 
@@ -312,12 +398,32 @@ def main():
     print(f"max_rel_dE={stats['max_rel_dE']:.3e} max_abs_Px={stats['max_abs_Px']:.3e}")
     print(f"max_parseval_rel={stats['max_parseval_rel']:.3e} max_fT_rel={stats['max_fT_rel']:.3e}")
     print(f"max_gh_t_err={stats['max_gh_t_err']:.4f} max_Q_rel_err={stats['max_Q_rel_err']:.3e}")
+    print(f"max_gh_sl_err={stats['max_gh_sl_err']:.3e} max_2409_err={stats['max_2409_err']:.3e}")
     for gname, g in summary["paired_groups"].items():
         print(
             f"group={gname} L/R*={g['L_over_Rstar']['mean']:.3f} R*/dw={g['Rstar_over_dwall']['mean']:.2f} "
             f"k1_eff*R*={g['k1_Rstar_eff']['mean']:.3f} Q_GW_int={g['Q_GW_int']['mean']:.5f}+/-{g['Q_GW_int']['half_range']:.5f} "
             f"pk_kR_eff={g['pk_cont_kRstar_eff']['mean']:.3f} sl12_cont={g['slope_b1_b2_cont']['mean']:+.3f}"
         )
+    s67 = summary["gw_history_time_evolution"]["vw0.42_largeBox_S6_S7"]["post_completion_series"]
+    r2 = s67[8]; r4 = s67[16]
+    print(
+        f"S6_S7_evolution t2R*=(s12:{r2['slope_b1_b2_cont_a']:+.3f}/{r2['slope_b1_b2_cont_b']:+.3f},"
+        f"P1n_rat:{r2['P1_norm_ratio_a_over_b']:.3f},P1r_rat:{r2['P1_raw_ratio_a_over_b']:.3f}) "
+        f"t4R*=(s12:{r4['slope_b1_b2_cont_a']:+.3f}/{r4['slope_b1_b2_cont_b']:+.3f},"
+        f"P1n_rat:{r4['P1_norm_ratio_a_over_b']:.3f},P1r_rat:{r4['P1_raw_ratio_a_over_b']:.3f})"
+    )
+    eq = summary["arXiv_2409_03651_comparison"]["large_box_eq53_comparison"]
+    print(
+        f"eq53_b1_to_2_int S2={eq['S2']['chord_slopes']['b1_to_b2']['eq53_int_k1_0.39_k2_0.93']:+.3f} "
+        f"S6={eq['S6']['chord_slopes']['b1_to_b2']['eq53_int_k1_0.39_k2_0.93']:+.3f} "
+        f"k1eff_2409_S2={eq['S2']['k1_eff_over_2pi']:.3f} k1eff_2409_S6={eq['S6']['k1_eff_over_2pi']:.3f}"
+    )
+    scan42 = summary["combined_volume_and_resolution_summary"]["fixed_L_over_Rstar_resolution_scan"]["vw0.42_L_over_Rstar_4.547_Nb94_dw1"]
+    print(
+        "fixed_LR4.547_vw0.42_Q="
+        + ",".join(f"N{r['N']}:{r['Q_GW_int']:.5f}" for r in scan42)
+    )
     print(
         f"aux_nyquist_max_rel_dS={summary['audit_bounds_from_auxiliary_checks']['nyquist_max_rel_dS']:.3e} "
         f"aux_nyquist_max_rel_b1_31={summary['audit_bounds_from_auxiliary_checks']['nyquist_max_rel_b1_31']:.3e} "
